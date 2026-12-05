@@ -21,6 +21,7 @@ class MainActivity : Activity() {
     private val parents = mutableListOf<DocumentFile>()
     private var pendingTransfer: DocumentFile? = null
     private var moveAfterCopy = false
+    private var categoryFilter: String? = null
     private lateinit var heading: TextView
     private lateinit var search: EditText
     private lateinit var list: LinearLayout
@@ -39,47 +40,123 @@ class MainActivity : Activity() {
     private fun buildScreen() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(10))
-            setBackgroundColor(0xFFF5F7FA.toInt())
+            setBackgroundColor(0xFFF5F6F8.toInt())
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(10))
         }
         heading = TextView(this).apply {
             text = "Meus Arquivos"
-            textSize = 25f
-            setTextColor(0xFF18212B.toInt())
+            textSize = 28f
+            setTextColor(0xFF171B22.toInt())
             setTypeface(null, android.graphics.Typeface.BOLD)
         }
-        page.addView(heading)
-        page.addView(TextView(this).apply {
-            text = "Gerenciador independente para Android"
-            textSize = 13f
-            setTextColor(0xFF657181.toInt())
+        header.addView(heading)
+        header.addView(TextView(this).apply {
+            text = "Acesse e organize seus arquivos"
+            textSize = 14f
+            setTextColor(0xFF737B87.toInt())
             setPadding(0, dp(3), 0, dp(12))
         })
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        top.addView(button("Escolher pasta") { chooseRoot() }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        top.addView(button("Nova pasta") { createFolder() }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(8) })
-        page.addView(top)
-        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tools.addView(button("Favoritos") { showFavorites() }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        tools.addView(button("Analisar") { analyze() }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(8) })
-        page.addView(tools)
-        val searchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        search = EditText(this).apply { hint = "Pesquisar nesta pasta"; setSingleLine(true); textSize = 14f }
-        searchRow.addView(search, LinearLayout.LayoutParams(0, dp(48), 1f))
-        searchRow.addView(button("Buscar") { refresh() }, LinearLayout.LayoutParams(dp(88), dp(44)).apply { leftMargin = dp(8) })
-        page.addView(searchRow)
-        empty = TextView(this).apply {
-            text = "Escolha uma pasta para começar.\nO Android solicitará autorização."
-            gravity = Gravity.CENTER
-            textSize = 15f
-            setTextColor(0xFF657181.toInt())
-            setPadding(dp(20), dp(28), dp(20), dp(28))
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+            setBackgroundColor(0xFFFFFFFF.toInt())
         }
-        page.addView(empty)
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        page.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        search = EditText(this).apply {
+            hint = "Pesquisar arquivos"
+            setSingleLine(true)
+            textSize = 15f
+            background = null
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+        }
+        searchRow.addView(TextView(this).apply { text = "⌕"; textSize = 25f; setTextColor(0xFF657181.toInt()) })
+        searchRow.addView(search, LinearLayout.LayoutParams(0, dp(48), 1f))
+        searchRow.addView(TextView(this).apply {
+            text = "Buscar"
+            textSize = 14f
+            setTextColor(0xFF2767C7.toInt())
+            gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(4), 0)
+            setOnClickListener { categoryFilter = null; refresh() }
+        })
+        header.addView(searchRow)
+        page.addView(header)
+        val scroll = ScrollView(this)
+        list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(22))
+        }
+        scroll.addView(list)
+        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setBackgroundColor(0xFFFFFFFF.toInt())
+        }
+        bottom.addView(navItem("⌂", "Início") { categoryFilter = null; current = root; refresh() }, LinearLayout.LayoutParams(0, dp(54), 1f))
+        bottom.addView(navItem("▦", "Arquivos") { if (root == null) chooseRoot() else { current = root; categoryFilter = null; refresh() } }, LinearLayout.LayoutParams(0, dp(54), 1f))
+        bottom.addView(navItem("☆", "Favoritos") { showFavorites() }, LinearLayout.LayoutParams(0, dp(54), 1f))
+        bottom.addView(navItem("⋮", "Mais") { showMoreMenu() }, LinearLayout.LayoutParams(0, dp(54), 1f))
+        page.addView(bottom)
+        empty = TextView(this).apply { visibility = View.GONE }
         setContentView(page)
-        search.setOnEditorActionListener { _, _, _ -> refresh(); true }
+        search.setOnEditorActionListener { _, _, _ -> categoryFilter = null; refresh(); true }
+    }
+
+    private fun navItem(symbol: String, label: String, action: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            setOnClickListener { action() }
+            addView(TextView(this@MainActivity).apply { text = symbol; textSize = 23f; setTextColor(0xFF3E526B.toInt()) })
+            addView(TextView(this@MainActivity).apply { text = label; textSize = 11f; setTextColor(0xFF596575.toInt()) })
+        }
+
+    private fun showMoreMenu() {
+        AlertDialog.Builder(this).setTitle("Mais opções")
+            .setItems(arrayOf("Escolher pasta", "Nova pasta", "Analisar armazenamento", "Favoritos")) { _, which ->
+                when (which) { 0 -> chooseRoot(); 1 -> createFolder(); 2 -> analyze(); 3 -> showFavorites() }
+            }.show()
+    }
+
+    private fun section(title: String) {
+        list.addView(TextView(this).apply {
+            text = title
+            textSize = 18f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(0xFF202833.toInt())
+            setPadding(dp(2), dp(18), 0, dp(10))
+        })
+    }
+
+    private fun tile(label: String, symbol: String, count: String, action: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), dp(12), dp(8), dp(12))
+            setBackgroundColor(0xFFFFFFFF.toInt())
+            isClickable = true
+            setOnClickListener { action() }
+            addView(TextView(this@MainActivity).apply { text = symbol; textSize = 25f; setPadding(0, 0, 0, dp(5)) })
+            addView(TextView(this@MainActivity).apply { text = label; textSize = 14f; setTypeface(null, android.graphics.Typeface.BOLD); setTextColor(0xFF26313D.toInt()) })
+            addView(TextView(this@MainActivity).apply { text = count; textSize = 11f; setTextColor(0xFF7A8491.toInt()) })
+        }
+
+    private fun categoryFor(file: DocumentFile): String {
+        val ext = (file.name ?: "").substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return when (ext) {
+            "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic" -> "Imagens"
+            "mp4", "mkv", "3gp", "mov", "webm" -> "Vídeos"
+            "mp3", "wav", "m4a", "ogg", "aac", "flac" -> "Áudio"
+            "pdf", "doc", "docx", "txt", "xls", "xlsx", "ppt", "pptx" -> "Documentos"
+            "zip", "rar", "7z", "tar", "gz" -> "Compactados"
+            else -> "Outros"
+        }
     }
 
     private fun button(label: String, action: () -> Unit) = Button(this).apply {
@@ -115,6 +192,7 @@ class MainActivity : Activity() {
             prefs.edit().putString("root_uri", uri.toString()).apply()
             root = DocumentFile.fromTreeUri(this, uri)
             current = root
+            categoryFilter = null
             parents.clear()
             refresh()
         } else if (requestCode == requestTarget) {
@@ -140,41 +218,108 @@ class MainActivity : Activity() {
         val folder = current
         if (folder == null) {
             heading.text = "Meus Arquivos"
-            empty.visibility = View.VISIBLE
+            section("Bem-vindo")
+            list.addView(TextView(this).apply {
+                text = "Escolha uma pasta para começar a organizar seus arquivos."
+                textSize = 15f
+                setTextColor(0xFF697586.toInt())
+                setPadding(dp(4), dp(4), dp(4), dp(14))
+            })
+            list.addView(button("Selecionar armazenamento") { chooseRoot() })
             return
         }
-        heading.text = folder.name ?: "Meus Arquivos"
-        empty.visibility = View.GONE
-        if (folder.uri != root?.uri) {
-            list.addView(itemRow("←  Voltar", "Pasta anterior", null) {
-                current = if (parents.isNotEmpty()) parents.removeAt(parents.lastIndex) else root
-                refresh()
-            })
+        val all = try { folder.listFiles().toList() } catch (_: Exception) { emptyList() }
+        if (folder.uri == root?.uri && categoryFilter == null && search.text.isNullOrBlank()) {
+            heading.text = "Meus Arquivos"
+            val storage = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path)
+            val total = storage.totalBytes
+            val free = storage.availableBytes
+            val used = (total - free).coerceAtLeast(0L)
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(17), dp(16), dp(17), dp(16))
+                setBackgroundColor(0xFFE7F0FC.toInt())
+            }
+            card.addView(TextView(this).apply { text = "Armazenamento interno"; textSize = 16f; setTypeface(null, android.graphics.Typeface.BOLD); setTextColor(0xFF24364C.toInt()) })
+            card.addView(TextView(this).apply { text = "${sizeText(used)} usados de ${sizeText(total)}"; textSize = 13f; setTextColor(0xFF52657C.toInt()); setPadding(0, dp(5), 0, dp(10)) })
+            val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 1000
+                progress = if (total > 0) ((used.toDouble() / total) * 1000).toInt().coerceIn(0, 1000) else 0
+            }
+            card.addView(bar)
+            card.setOnClickListener { analyze() }
+            list.addView(card)
+            section("Categorias")
+            val groups = listOf(
+                Triple("Imagens", "▧", "Fotos e imagens"),
+                Triple("Vídeos", "▶", "Vídeos"),
+                Triple("Áudio", "♫", "Músicas e sons"),
+                Triple("Documentos", "▤", "PDFs e documentos"),
+                Triple("Compactados", "▱", "ZIP e arquivos compactados"),
+                Triple("Outros", "□", "Outros arquivos")
+            )
+            val counts = all.filter { !it.isDirectory }.groupingBy { categoryFor(it) }.eachCount()
+            val grid = GridLayout(this).apply { columnCount = 2; useDefaultMargins = true }
+            groups.forEach { (name, icon, subtitle) ->
+                val cell = tile(name, icon, "${counts[name] ?: 0} itens") {
+                    categoryFilter = name
+                    refresh()
+                }
+                grid.addView(cell, GridLayout.LayoutParams().apply {
+                    width = 0
+                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                })
+            }
+            list.addView(grid)
+            section("Pastas")
+            val folders = all.filter { it.isDirectory }.sortedBy { it.name?.lowercase(Locale.ROOT) ?: "" }
+            if (folders.isEmpty()) list.addView(emptyMessage("Nenhuma pasta encontrada"))
+            folders.take(12).forEach { file ->
+                list.addView(itemRow("📁  ${file.name ?: "Pasta"}", "Pasta", file) {
+                    parents.add(folder); current = file; refresh()
+                })
+            }
+            section("Arquivos recentes")
+            val recent = all.filter { !it.isDirectory }.sortedByDescending { it.lastModified() }.take(8)
+            if (recent.isEmpty()) list.addView(emptyMessage("Seus arquivos recentes aparecerão aqui"))
+            recent.forEach { file ->
+                list.addView(itemRow("${fileIcon(file.name ?: "")}  ${file.name ?: "Arquivo"}", sizeText(file.length()), file) { openFile(file) })
+            }
+            list.addView(button("Abrir todos os arquivos") { categoryFilter = "Todos"; refresh() })
+            return
         }
+        heading.text = if (categoryFilter != null) categoryFilter!! else (folder.name ?: "Arquivos")
+        val back = TextView(this).apply {
+            text = "‹  Voltar para início"
+            textSize = 14f
+            setTextColor(0xFF2767C7.toInt())
+            setPadding(dp(3), dp(8), 0, dp(12))
+            setOnClickListener { categoryFilter = null; current = root; search.setText(""); refresh() }
+        }
+        list.addView(back)
         val query = search.text.toString().trim().lowercase(Locale.ROOT)
-        val children = try {
-            folder.listFiles().filter { query.isEmpty() || (it.name ?: "").lowercase(Locale.ROOT).contains(query) }
-                .sortedWith(compareByDescending<DocumentFile> { it.isDirectory }.thenBy { it.name?.lowercase(Locale.ROOT) ?: "" })
-        } catch (_: Exception) { emptyList() }
-        if (children.isEmpty()) {
-            list.addView(TextView(this).apply {
-                text = if (query.isEmpty()) "Esta pasta está vazia" else "Nenhum resultado encontrado"
-                gravity = Gravity.CENTER
-                setPadding(0, dp(30), 0, dp(30))
-            })
-        }
+        val children = all.filter {
+            val matchesCategory = categoryFilter == null || categoryFilter == "Todos" ||
+                (!it.isDirectory && categoryFor(it) == categoryFilter)
+            matchesCategory && (query.isEmpty() || (it.name ?: "").lowercase(Locale.ROOT).contains(query))
+        }.sortedWith(compareByDescending<DocumentFile> { it.isDirectory }.thenBy { it.name?.lowercase(Locale.ROOT) ?: "" })
+        if (children.isEmpty()) list.addView(emptyMessage(if (query.isEmpty()) "Nenhum arquivo nesta categoria" else "Nenhum resultado encontrado"))
         children.forEach { file ->
             val icon = if (file.isDirectory) "📁" else fileIcon(file.name ?: "")
             val detail = if (file.isDirectory) "Pasta" else sizeText(file.length())
             list.addView(itemRow("$icon  ${file.name ?: "Arquivo"}", detail, file) {
-                if (file.isDirectory) {
-                    parents.add(current ?: folder)
-                    current = file
-                    search.setText("")
-                    refresh()
-                } else openFile(file)
+                if (file.isDirectory) { parents.add(current ?: folder); current = file; categoryFilter = null; search.setText(""); refresh() }
+                else openFile(file)
             })
         }
+    }
+
+    private fun emptyMessage(message: String): View = TextView(this).apply {
+        text = message
+        textSize = 13f
+        setTextColor(0xFF7A8491.toInt())
+        setPadding(dp(4), dp(10), dp(4), dp(10))
     }
 
     private fun itemRow(label: String, detail: String, file: DocumentFile?, action: () -> Unit): View {
