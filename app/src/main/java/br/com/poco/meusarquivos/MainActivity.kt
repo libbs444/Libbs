@@ -1,0 +1,409 @@
+package br.com.poco.meusarquivos
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import androidx.documentfile.provider.DocumentFile
+import java.io.IOException
+import java.util.Locale
+
+class MainActivity : Activity() {
+    private val requestRoot = 41
+    private val requestTarget = 42
+    private val prefs by lazy { getSharedPreferences("file_manager", MODE_PRIVATE) }
+    private var root: DocumentFile? = null
+    private var current: DocumentFile? = null
+    private val parents = mutableListOf<DocumentFile>()
+    private var pendingTransfer: DocumentFile? = null
+    private var moveAfterCopy = false
+    private lateinit var heading: TextView
+    private lateinit var search: EditText
+    private lateinit var list: LinearLayout
+    private lateinit var empty: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = 0xFFF5F7FA.toInt()
+        window.navigationBarColor = 0xFFF5F7FA.toInt()
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        buildScreen()
+        restoreRoot()
+        refresh()
+    }
+
+    private fun buildScreen() {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(10))
+            setBackgroundColor(0xFFF5F7FA.toInt())
+        }
+        heading = TextView(this).apply {
+            text = "Meus Arquivos"
+            textSize = 25f
+            setTextColor(0xFF18212B.toInt())
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        page.addView(heading)
+        page.addView(TextView(this).apply {
+            text = "Gerenciador independente para Android"
+            textSize = 13f
+            setTextColor(0xFF657181.toInt())
+            setPadding(0, dp(3), 0, dp(12))
+        })
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        top.addView(button("Escolher pasta") { chooseRoot() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        top.addView(button("Nova pasta") { createFolder() }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(8) })
+        page.addView(top)
+        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tools.addView(button("Favoritos") { showFavorites() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        tools.addView(button("Analisar") { analyze() }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(8) })
+        page.addView(tools)
+        val searchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        search = EditText(this).apply { hint = "Pesquisar nesta pasta"; singleLine = true; textSize = 14f }
+        searchRow.addView(search, LinearLayout.LayoutParams(0, dp(48), 1f))
+        searchRow.addView(button("Buscar") { refresh() }, LinearLayout.LayoutParams(dp(88), dp(44)).apply { leftMargin = dp(8) })
+        page.addView(searchRow)
+        empty = TextView(this).apply {
+            text = "Escolha uma pasta para começar.\nO Android solicitará autorização."
+            gravity = Gravity.CENTER
+            textSize = 15f
+            setTextColor(0xFF657181.toInt())
+            setPadding(dp(20), dp(28), dp(20), dp(28))
+        }
+        page.addView(empty)
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        page.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(page)
+        search.setOnEditorActionListener { _, _, _ -> refresh(); true }
+    }
+
+    private fun button(label: String, action: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 12f
+        setOnClickListener { action() }
+    }
+
+    private fun chooseRoot() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        )
+        startActivityForResult(intent, requestRoot)
+    }
+
+    private fun chooseTarget() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        )
+        startActivityForResult(intent, requestTarget)
+    }
+
+    @Deprecated("Uses the Android document picker for broad API compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val flags = (data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) or
+            (data.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        try { contentResolver.takePersistableUriPermission(uri, flags) } catch (_: SecurityException) { }
+        if (requestCode == requestRoot) {
+            prefs.edit().putString("root_uri", uri.toString()).apply()
+            root = DocumentFile.fromTreeUri(this, uri)
+            current = root
+            parents.clear()
+            refresh()
+        } else if (requestCode == requestTarget) {
+            val target = DocumentFile.fromTreeUri(this, uri)
+            val source = pendingTransfer
+            if (target != null && source != null) transfer(source, target)
+        }
+    }
+
+    private fun restoreRoot() {
+        val saved = prefs.getString("root_uri", null) ?: return
+        try {
+            val uri = Uri.parse(saved)
+            root = DocumentFile.fromTreeUri(this, uri)
+            current = root
+        } catch (_: Exception) {
+            prefs.edit().remove("root_uri").apply()
+        }
+    }
+
+    private fun refresh() {
+        list.removeAllViews()
+        val folder = current
+        if (folder == null) {
+            heading.text = "Meus Arquivos"
+            empty.visibility = View.VISIBLE
+            return
+        }
+        heading.text = folder.name ?: "Meus Arquivos"
+        empty.visibility = View.GONE
+        if (folder.uri != root?.uri) {
+            list.addView(itemRow("←  Voltar", "Pasta anterior", null) {
+                current = if (parents.isNotEmpty()) parents.removeAt(parents.lastIndex) else root
+                refresh()
+            })
+        }
+        val query = search.text.toString().trim().lowercase(Locale.ROOT)
+        val children = try {
+            folder.listFiles().filter { query.isEmpty() || (it.name ?: "").lowercase(Locale.ROOT).contains(query) }
+                .sortedWith(compareByDescending<DocumentFile> { it.isDirectory }.thenBy { it.name?.lowercase(Locale.ROOT) ?: "" })
+        } catch (_: Exception) { emptyList() }
+        if (children.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = if (query.isEmpty()) "Esta pasta está vazia" else "Nenhum resultado encontrado"
+                gravity = Gravity.CENTER
+                setPadding(0, dp(30), 0, dp(30))
+            })
+        }
+        children.forEach { file ->
+            val icon = if (file.isDirectory) "📁" else fileIcon(file.name ?: "")
+            val detail = if (file.isDirectory) "Pasta" else sizeText(file.length())
+            list.addView(itemRow("$icon  ${file.name ?: "Arquivo"}", detail, file) {
+                if (file.isDirectory) {
+                    parents.add(current ?: folder)
+                    current = file
+                    search.setText("")
+                    refresh()
+                } else openFile(file)
+            })
+        }
+    }
+
+    private fun itemRow(label: String, detail: String, file: DocumentFile?, action: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(6), dp(10))
+            setBackgroundColor(0xFFFFFFFF.toInt())
+        }
+        val textBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            setOnClickListener { action() }
+        }
+        textBox.addView(TextView(this).apply {
+            text = label
+            textSize = 15f
+            maxLines = 1
+            setTextColor(0xFF202A35.toInt())
+        })
+        textBox.addView(TextView(this).apply {
+            text = detail
+            textSize = 12f
+            setTextColor(0xFF758191.toInt())
+            setPadding(0, dp(3), 0, 0)
+        })
+        row.addView(textBox, LinearLayout.LayoutParams(0, -2, 1f))
+        if (file != null) {
+            row.addView(TextView(this).apply {
+                text = "⋮"
+                textSize = 24f
+                gravity = Gravity.CENTER
+                setPadding(dp(12), 0, dp(12), 0)
+                setOnClickListener { showActions(file) }
+            })
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(row)
+            addView(View(this@MainActivity).apply { setBackgroundColor(0xFFE9EDF2.toInt()) }, LinearLayout.LayoutParams(-1, dp(1)))
+        }
+    }
+
+    private fun showActions(file: DocumentFile) {
+        val actions = arrayOf("Abrir", "Adicionar aos favoritos", "Copiar para…", "Mover para…", "Renomear", "Excluir", "Compartilhar", "Informações")
+        AlertDialog.Builder(this).setTitle(file.name ?: "Arquivo").setItems(actions) { _, which ->
+            when (which) {
+                0 -> if (file.isDirectory) {
+                    parents.add(current ?: root ?: file)
+                    current = file
+                    refresh()
+                } else openFile(file)
+                1 -> addFavorite(file)
+                2, 3 -> { pendingTransfer = file; moveAfterCopy = which == 3; chooseTarget() }
+                4 -> rename(file)
+                5 -> AlertDialog.Builder(this).setMessage("Excluir ${file.name}?")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Excluir") { _, _ ->
+                        toast(if (file.delete()) "Item excluído" else "Não foi possível excluir")
+                        refresh()
+                    }.show()
+                6 -> share(file)
+                7 -> AlertDialog.Builder(this).setTitle("Informações")
+                    .setMessage("Nome: ${file.name}\nTipo: ${if (file.isDirectory) "Pasta" else contentResolver.getType(file.uri) ?: "Desconhecido"}\nTamanho: ${if (file.isDirectory) "—" else sizeText(file.length())}")
+                    .setPositiveButton("OK", null).show()
+            }
+        }.show()
+    }
+
+    private fun addFavorite(file: DocumentFile) {
+        if (file.isDirectory) {
+            toast("Nesta versão, favoritos guardam arquivos; pastas podem ser abertas pela navegação.")
+            return
+        }
+        val saved = prefs.getStringSet("favorites", emptySet())?.toMutableSet() ?: mutableSetOf()
+        saved.add(file.uri.toString())
+        prefs.edit().putStringSet("favorites", saved).apply()
+        toast("Adicionado aos favoritos")
+    }
+
+    private fun showFavorites() {
+        val saved = prefs.getStringSet("favorites", emptySet())?.toList().orEmpty()
+        val docs = saved.mapNotNull { try { DocumentFile.fromSingleUri(this, Uri.parse(it)) } catch (_: Exception) { null } }
+        if (docs.isEmpty()) { toast("Nenhum favorito disponível"); return }
+        AlertDialog.Builder(this).setTitle("Favoritos")
+            .setItems(docs.map { it.name ?: "Arquivo" }.toTypedArray()) { _, index -> openFile(docs[index]) }
+            .setNeutralButton("Limpar") { _, _ -> prefs.edit().remove("favorites").apply() }
+            .setNegativeButton("Fechar", null).show()
+    }
+
+    private fun createFolder() {
+        val folder = current ?: run { chooseRoot(); return }
+        val input = EditText(this).apply { hint = "Nome da pasta" }
+        AlertDialog.Builder(this).setTitle("Nova pasta").setView(input)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Criar") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty() && folder.createDirectory(name) == null) toast("Não foi possível criar a pasta")
+                refresh()
+            }.show()
+    }
+
+    private fun rename(file: DocumentFile) {
+        val input = EditText(this).apply { setText(file.name ?: ""); selectAll() }
+        AlertDialog.Builder(this).setTitle("Renomear").setView(input)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Salvar") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isEmpty() || !file.renameTo(name)) toast("Não foi possível renomear")
+                refresh()
+            }.show()
+    }
+
+    private fun transfer(source: DocumentFile, destination: DocumentFile) {
+        val progress = ProgressBar(this).apply { isIndeterminate = true }
+        val dialog = AlertDialog.Builder(this).setTitle(if (moveAfterCopy) "Movendo" else "Copiando")
+            .setMessage("Transferindo arquivos. Aguarde.")
+            .setView(progress).setCancelable(false).create()
+        dialog.show()
+        Thread {
+            val message = try {
+                copyInto(source, destination)
+                if (moveAfterCopy && !source.delete()) "Copiado, mas o Android não permitiu excluir o original"
+                else if (moveAfterCopy) "Item movido" else "Item copiado"
+            } catch (e: Exception) {
+                "Falha: ${e.message ?: "verifique as permissões"}"
+            }
+            runOnUiThread {
+                if (!isFinishing) dialog.dismiss()
+                toast(message)
+                pendingTransfer = null
+                refresh()
+            }
+        }.start()
+    }
+
+    private fun copyInto(source: DocumentFile, destination: DocumentFile) {
+        var ancestor: DocumentFile? = destination
+        while (ancestor != null) {
+            if (ancestor.uri == source.uri) throw IOException("O destino não pode ficar dentro da origem")
+            ancestor = ancestor.parentFile
+        }
+        val name = source.name ?: "Arquivo"
+        if (source.isDirectory) {
+            val target = destination.createDirectory(uniqueName(destination, name, true))
+                ?: throw IOException("Não foi possível criar a pasta de destino")
+            source.listFiles().forEach { copyInto(it, target) }
+        } else {
+            val mime = contentResolver.getType(source.uri) ?: "application/octet-stream"
+            val target = destination.createFile(mime, uniqueName(destination, name, false))
+                ?: throw IOException("Não foi possível criar o arquivo de destino")
+            val input = contentResolver.openInputStream(source.uri) ?: throw IOException("Não foi possível ler o arquivo")
+            val output = contentResolver.openOutputStream(target.uri, "w") ?: throw IOException("Não foi possível gravar o arquivo")
+            input.use { src -> output.use { dst -> src.copyTo(dst) } }
+        }
+    }
+
+    private fun uniqueName(folder: DocumentFile, original: String, directory: Boolean): String {
+        if (folder.findFile(original) == null) return original
+        val dot = if (directory) -1 else original.lastIndexOf('.')
+        val base = if (dot > 0) original.substring(0, dot) else original
+        val extension = if (dot > 0) original.substring(dot) else ""
+        var index = 1
+        while (folder.findFile("$base ($index)$extension") != null) index++
+        return "$base ($index)$extension"
+    }
+
+    private fun analyze() {
+        val folder = root ?: run { toast("Escolha uma pasta primeiro"); return }
+        val dialog = AlertDialog.Builder(this).setTitle("Analisando")
+            .setMessage("Contando arquivos e pastas…").setNegativeButton("Fechar", null).create()
+        dialog.show()
+        Thread {
+            var files = 0L
+            var folders = 0L
+            var bytes = 0L
+            val stack = java.util.ArrayDeque<DocumentFile>()
+            stack.add(folder)
+            while (stack.isNotEmpty()) {
+                val entry = stack.removeLast()
+                if (entry.isDirectory) {
+                    folders++
+                    try { entry.listFiles().forEach { stack.add(it) } } catch (_: Exception) { }
+                } else {
+                    files++
+                    bytes += try { entry.length().coerceAtLeast(0L) } catch (_: Exception) { 0L }
+                }
+            }
+            runOnUiThread {
+                if (!isFinishing) {
+                    dialog.setTitle("Análise concluída")
+                    dialog.setMessage("Pastas: $folders\nArquivos: $files\nTamanho total: ${sizeText(bytes)}")
+                    dialog.setButton(AlertDialog.BUTTON_POSITIVE, "OK") { _, _ -> dialog.dismiss() }
+                }
+            }
+        }.start()
+    }
+
+    private fun openFile(file: DocumentFile) {
+        try {
+            val mime = contentResolver.getType(file.uri) ?: "*/*"
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(file.uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: Exception) { toast("Não há aplicativo disponível para abrir este arquivo") }
+    }
+
+    private fun share(file: DocumentFile) {
+        try {
+            val send = Intent(Intent.ACTION_SEND).setType(contentResolver.getType(file.uri) ?: "*/*")
+                .putExtra(Intent.EXTRA_STREAM, file.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(send, "Compartilhar arquivo"))
+        } catch (_: Exception) { toast("Não foi possível compartilhar") }
+    }
+
+    private fun fileIcon(name: String): String = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic" -> "🖼️"
+        "mp4", "mkv", "3gp", "mov", "webm" -> "🎬"
+        "mp3", "wav", "m4a", "ogg", "aac" -> "🎵"
+        "pdf" -> "📕"
+        "zip", "rar", "7z", "tar", "gz" -> "🗜️"
+        else -> "📄"
+    }
+
+    private fun sizeText(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
+        bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
+        else -> "%.2f GB".format(bytes / (1024.0 * 1024 * 1024))
+    }
+
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+}
