@@ -64,7 +64,7 @@ class MainActivity : Activity() {
         tools.addView(button("Analisar") { analyze() }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(8) })
         page.addView(tools)
         val searchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        search = EditText(this).apply { hint = "Pesquisar nesta pasta"; singleLine = true; textSize = 14f }
+        search = EditText(this).apply { hint = "Pesquisar nesta pasta"; setSingleLine(true); textSize = 14f }
         searchRow.addView(search, LinearLayout.LayoutParams(0, dp(48), 1f))
         searchRow.addView(button("Buscar") { refresh() }, LinearLayout.LayoutParams(dp(88), dp(44)).apply { leftMargin = dp(8) })
         page.addView(searchRow)
